@@ -296,14 +296,20 @@ export function computeSankey(flow: Flow, totalWidth: number, totalHeight: numbe
     const active = list.length - idle
     const use = Math.max(list.length, Math.round(H * activity(total)) + idle)
     const share = Math.max(active, use - idle)
-    let off = box.y * 2 + Math.max(0, Math.floor((H - use) / 2))
-    for (const e of list) {
-      const t = rate(e) > 0 && total > 0 ? Math.max(1, Math.round((share * rate(e)) / total)) : 1
+    const want = list.map((e) => (rate(e) > 0 && total > 0 ? Math.max(1, Math.round((share * rate(e)) / total)) : 1))
+    const sum = want.reduce((a, b) => a + b, 0)
+    // Never let bands spill past the node: squeeze them (thin ones may overlap) when there are too many.
+    const scale = sum > H ? H / sum : 1
+    const base = box.y * 2 + Math.max(0, Math.floor((H - Math.min(H, sum)) / 2))
+    let cum = 0
+    list.forEach((e, i) => {
+      const off = base + Math.min(H - 1, Math.floor(cum * scale))
+      const t = Math.max(1, Math.min(base + H - off, Math.round(want[i]! * scale)))
+      cum += want[i]!
       const p = ensure(e)
       if (side === "a") Object.assign(p, { a: off, ta: t })
       else Object.assign(p, { b: off, tb: t })
-      off += t
-    }
+    })
   }
   for (const id of boxes.keys()) {
     assign(id, outs.get(id), "a")

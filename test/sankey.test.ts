@@ -102,3 +102,22 @@ test("navigate moves within and across columns", async () => {
   expect(l.columns.at(-1)).toContain(exit)
   expect(navigate(l, exit, "right")).toBe(exit)
 })
+
+test("bands never spill outside their node, even with many edges", async () => {
+  const { computeSankey } = await import("../src/graph/sankey")
+  const nodes = new Map<string, any>()
+  const edges: any[] = []
+  nodes.set("g:G", { id: "g:G", kind: "group", name: "G", col: 1, order: 0, up: 0, down: 0, conns: 0 })
+  for (let i = 0; i < 12; i++) {
+    nodes.set(`c:${i}`, { id: `c:${i}`, kind: "client", name: `10.0.0.${i}`, col: 0, order: i, up: 0, down: 0, conns: 1 })
+    edges.push({ from: `c:${i}`, to: "g:G", up: i * 1000, down: 0, conns: 1, selected: false, dialer: false })
+  }
+  const geo = computeSankey({ nodes, edges, ncols: 2 }, 80, 40)
+  const g = geo.boxes.get("g:G")!
+  for (const b of geo.bands) {
+    const last = b.segments.at(-1)!
+    if (last.kind !== "curve") continue
+    expect(last.y1).toBeGreaterThanOrEqual(g.y * 2)
+    expect(last.y1 + last.t1).toBeLessThanOrEqual((g.y + g.h) * 2)
+  }
+})
