@@ -96,3 +96,15 @@ test("memory keeps recently seen clients and edges", () => {
   expect(gone.nodes.has("c:10.9.9.9")).toBe(false)
   expect(gone.nodes.has("p:n2")).toBe(false)
 })
+
+test("clients idle for a while are hidden even with open connections", () => {
+  const mem = new FlowMemory(60_000, 120_000)
+  const ids = (now: number, rate: number) =>
+    [...buildFlow({ samples: [sample(["n1", "Auto", "Sel"], rate, "10.0.0.9")], proxies, delays: new Map(), memory: mem, now }).nodes.keys()]
+  expect(ids(0, 100)).toContain("c:10.0.0.9")
+  expect(ids(60_000, 0)).toContain("c:10.0.0.9")
+  const later = buildFlow({ samples: [sample(["n1", "Auto", "Sel"], 0, "10.0.0.9")], proxies, delays: new Map(), memory: mem, now: 200_000 })
+  expect(later.nodes.has("c:10.0.0.9")).toBe(false)
+  expect(later.nodes.get("g:Sel")!.conns).toBe(1)
+  expect(ids(201_000, 5)).toContain("c:10.0.0.9")
+})

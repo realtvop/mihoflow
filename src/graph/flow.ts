@@ -52,12 +52,16 @@ export interface Flow {
 
 /** Keeps recently seen clients and edges around so the layout doesn't jump. */
 export class FlowMemory {
+  /** Client label → last time it had traffic. Clients idle longer than `clientIdleMs` are hidden. */
   readonly clients = new Map<string, number>()
   readonly edges = new Map<string, { from: string; to: string; dialer: boolean; seen: number }>()
-  constructor(readonly ttlMs = 60_000) {}
+  constructor(
+    readonly ttlMs = 60_000,
+    readonly clientIdleMs = 120_000,
+  ) {}
 
   prune(now: number) {
-    for (const [k, t] of this.clients) if (now - t > this.ttlMs) this.clients.delete(k)
+    for (const [k, t] of this.clients) if (now - t > this.clientIdleMs) this.clients.delete(k)
     for (const [k, e] of this.edges) if (now - e.seen > this.ttlMs) this.edges.delete(k)
   }
 }
@@ -252,7 +256,14 @@ export function buildFlow(opts: BuildFlowOptions): Flow {
       continue
     }
     const label = clientLabel(s)
-    mem?.clients.set(label, now)
+    if (mem) {
+      if (s.rateUp + s.rateDown > 0) mem.clients.set(label, now)
+      else if (!mem.clients.has(label) || now - mem.clients.get(label)! > mem.clientIdleMs) {
+        // Idle client: hidden, but its connections still count towards the groups.
+        addPath(chain.map(outNode), s, true)
+        continue
+      }
+    }
     addPath([clientNode(label), ...chain.map(outNode)], s, true)
   }
 
