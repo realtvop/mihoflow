@@ -2,7 +2,7 @@ import { MihomoClient } from "../api/client"
 import type { Proxy, Traffic } from "../api/types"
 import type { Config } from "../config"
 import { type ConnSample, ConnectionTracker } from "../stats/connections"
-import { resolveFinal } from "../graph/model"
+import { resolveFinal } from "../graph/flow"
 import { DailyStats, type DayState, StateStore, type UpDown } from "../stats/daily"
 
 const HISTORY = 240
@@ -100,7 +100,7 @@ export class Store {
     }
   }
 
-  /** Final nodes worth testing: current selections of all policy groups plus nodes carrying traffic. */
+  /** Proxies worth testing: what every policy group resolves to, chained proxies, and nodes carrying traffic. */
   delayTargets(): string[] {
     const { proxies, samples } = this.snap
     const out = new Set<string>()
@@ -108,6 +108,7 @@ export class Store {
       if (p.all && p.name !== "GLOBAL") out.add(resolveFinal(p.name, proxies))
     }
     for (const s of samples) if (s.conn.chains[0]) out.add(s.conn.chains[0])
+    for (const p of Object.values(proxies)) if (p["dialer-proxy"] && out.has(p.name)) out.add(resolveFinal(p["dialer-proxy"], proxies))
     for (const n of out) {
       const t = proxies[n]?.type
       if (n.startsWith("REJECT") || t === "Reject" || t === "RejectDrop" || t === "Pass") out.delete(n)

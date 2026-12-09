@@ -1,8 +1,8 @@
 import { type OptimizedBuffer, RGBA, TextAttributes } from "@opentui/core"
 import { useRef } from "react"
 import type { Snapshot } from "../app/store"
-import { type Layout, layoutGraph, maxRowsFor } from "../graph/layout"
-import { buildGraph } from "../graph/model"
+import { type Flow, FlowMemory, buildFlow } from "../graph/flow"
+import { type SankeyLayout, type SankeyOptions, hexOf, layoutSankey } from "../graph/sankey"
 import { theme } from "./theme"
 
 const rgbaCache = new Map<string, RGBA>()
@@ -12,30 +12,35 @@ const rgba = (hex: string) => {
   return c
 }
 
-interface Cache {
-  key: string
-  layout: Layout
-}
-
-export function drawLayout(buf: OptimizedBuffer, layout: Layout, ox: number, oy: number) {
+export function drawSankey(buf: OptimizedBuffer, layout: SankeyLayout, ox: number, oy: number) {
   const cv = layout.canvas
   const bg = rgba(theme.bg)
   for (let y = 0; y < cv.height; y++) {
     for (let x = 0; x < cv.width; x++) {
-      const l = cv.lineAt(x, y)
-      if (l) buf.setCell(ox + x, oy + y, l.ch, rgba(theme.heat[Math.max(0, l.heat)] ?? theme.faint), bg)
+      const i = y * cv.width + x
+      const t = cv.top[i]!
+      const b = cv.bot[i]!
+      if (t < 0 && b < 0) continue
+      if (t >= 0) buf.setCell(ox + x, oy + y, "▀", rgba(hexOf(t)), b >= 0 ? rgba(hexOf(b)) : bg)
+      else buf.setCell(ox + x, oy + y, "▄", rgba(hexOf(b)), bg)
     }
   }
   for (const t of cv.texts) {
-    let attrs = 0
-    if (t.bold) attrs |= TextAttributes.BOLD
-    if (t.dim) attrs |= TextAttributes.DIM
-    buf.drawText(t.text, ox + t.x, oy + t.y, rgba(t.fg), bg, attrs)
+    buf.drawText(t.text, ox + t.x, oy + t.y, rgba(t.fg), bg, t.bold ? TextAttributes.BOLD : 0)
   }
 }
 
-export function FlowView({ snap, showClients }: { snap: Snapshot; showClients: boolean }) {
-  const cache = useRef<Cache | null>(null)
+export interface FlowViewProps {
+  snap: Snapshot
+  options?: SankeyOptions
+  /** Called with the latest flow / layout, e.g. for keyboard navigation. */
+  onLayout?: (flow: Flow, layout: SankeyLayout) => void
+}
+
+export function FlowView({ snap, options, onLayout }: FlowViewProps) {
+  const memory = useRef(new FlowMemory())
+  const flowCache = useRef<{ rev: number; flow: Flow } | null>(null)
+  const layoutCache = useRef<{ key: string; layout: SankeyLayout } | null>(null)
 
   return (
     <box
@@ -46,22 +51,28 @@ export function FlowView({ snap, showClients }: { snap: Snapshot; showClients: b
       title=" 分流图 "
       titleAlignment="left"
       renderAfter={function (buf) {
-        const w = this.width - 4
+        const w = this.width - 2
         const h = this.height - 2
-        if (w <= 10 || h <= 3) return
-        const key = `${snap.rev}:${w}x${h}:${showClients}`
-        if (cache.current?.key !== key) {
-          const graph = buildGraph({
-            samples: snap.samples,
-            proxies: snap.proxies,
-            delays: snap.delays,
-            today: (name) => snap.today.byName[name] ?? { up: 0, down: 0 },
-            showClients,
-            maxRows: maxRowsFor(h),
-          })
-          cache.current = { key, layout: layoutGraph(graph, w, h) }
+        if (w <= 20 || h <= 4) return
+        if (flowCache.current?.rev !== snap.rev) {
+          flowCache.current = {
+            rev: snap.rev,
+            flow: buildFlow({
+              samples: snap.samples,
+              proxies: snap.proxies,
+              delays: snap.delays,
+              today: (name) => snap.today.byName[name] ?? { up: 0, down: 0 },
+              memory: memory.current,
+            }),
+          }
         }
-        drawLayout(buf, cache.current.layout, this.x + 2, this.y + 1)
+        const flow = flowCache.current.flow
+        const key = `${snap.rev}:${w}x${h}:${options?.selected ?? ""}`
+        if (layoutCache.current?.key !== key) {
+          layoutCache.current = { key, layout: layoutSankey(flow, w, h, options) }
+          onLayout?.(flow, layoutCache.current.layout)
+        }
+        drawSankey(buf, layoutCache.current.layout, this.x + 1, this.y + 1)
       }}
     />
   )

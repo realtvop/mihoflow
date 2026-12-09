@@ -1,6 +1,6 @@
 import type { Snapshot } from "../app/store"
-import { ruleLabel } from "../graph/model"
 import { fmtBytes, fmtRate, padEnd, padStart, truncate } from "./format"
+import { ruleText } from "./rules"
 import { theme } from "./theme"
 
 export function ConnTable({ snap, rows, width }: { snap: Snapshot; rows: number; width: number }) {
@@ -41,8 +41,7 @@ export function ConnTable({ snap, rows, width }: { snap: Snapshot; rows: number;
       {top.map((s) => {
         const m = s.conn.metadata
         const host = `${m.host || m.sniffHost || m.destinationIP}:${m.destinationPort}`
-        const { label, detail } = ruleLabel(s.conn.rule, s.conn.rulePayload)
-        const rule = detail ? `${detail},${label}` : label
+        const rule = ruleText(s.conn.rule, s.conn.rulePayload)
         const chain = [...s.conn.chains].reverse().join(" → ")
         const active = s.rateDown + s.rateUp > 0
         return (
