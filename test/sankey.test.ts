@@ -79,3 +79,26 @@ test("bands never cover node text rows of columns they pass through", () => {
     }
   }
 })
+
+test("connected() highlights upstream and downstream only", async () => {
+  const { connected } = await import("../src/graph/flow")
+  const f = flow()
+  const h = connected(f, "g:Auto")
+  expect(h.nodes.has("c:10.0.0.1")).toBe(true)
+  expect(h.nodes.has("p:n1")).toBe(true)
+  expect(h.nodes.has("g:Local")).toBe(false)
+  expect(h.nodes.has("c:10.0.0.9")).toBe(false)
+})
+
+test("navigate moves within and across columns", async () => {
+  const { navigate } = await import("../src/ui/nav")
+  const l = layoutSankey(flow(), 120, 24)
+  const start = navigate(l, null, "down")!
+  expect(l.columns[1]).toContain(start)
+  const down = navigate(l, start, "down")!
+  expect(l.columns[1]).toContain(down)
+  expect(navigate(l, start, "right")).not.toBe(start)
+  const exit = navigate(l, navigate(l, navigate(l, navigate(l, start, "right"), "right"), "right"), "right")!
+  expect(l.columns.at(-1)).toContain(exit)
+  expect(navigate(l, exit, "right")).toBe(exit)
+})

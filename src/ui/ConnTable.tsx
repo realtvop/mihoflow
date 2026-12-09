@@ -1,10 +1,20 @@
 import type { Snapshot } from "../app/store"
+import { connThrough } from "../graph/flow"
 import { fmtBytes, fmtRate, padEnd, padStart, truncate } from "./format"
 import { ruleText } from "./rules"
 import { theme } from "./theme"
 
-export function ConnTable({ snap, rows, width }: { snap: Snapshot; rows: number; width: number }) {
-  const top = [...snap.samples]
+export interface ConnTableProps {
+  snap: Snapshot
+  rows: number
+  width: number
+  /** Only show connections through this node (`c:`/`g:`/`p:` id). */
+  through?: string | null
+}
+
+export function ConnTable({ snap, rows, width, through }: ConnTableProps) {
+  const top = snap.samples
+    .filter((s) => (through ? connThrough(s, through) : s.conn.metadata.type !== "Inner"))
     .sort(
       (a, b) =>
         b.rateDown + b.rateUp - (a.rateDown + a.rateUp) ||
@@ -26,7 +36,7 @@ export function ConnTable({ snap, rows, width }: { snap: Snapshot; rows: number;
       border
       borderStyle="rounded"
       borderColor={theme.border}
-      title={` 活动连接 · 前 ${rows} (按速率) `}
+      title={through ? ` 经过 ${through.slice(2)} 的连接 · 前 ${rows} ` : ` 活动连接 · 前 ${rows} (按速率) `}
       titleAlignment="left"
       flexDirection="column"
       paddingLeft={1}

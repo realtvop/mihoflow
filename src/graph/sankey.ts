@@ -1,6 +1,6 @@
 import { fmtBytes, fmtDelay, truncate, width } from "../ui/format"
 import { clientColor, delayColor, theme } from "../ui/theme"
-import type { FEdge, FNode, Flow } from "./flow"
+import { type FEdge, type FNode, type Flow, edgeKey } from "./flow"
 
 // ---------------------------------------------------------------------------------
 // Colors as packed 0xRRGGBB ints so half-cells can be blended cheaply.
@@ -133,7 +133,6 @@ export interface SankeyOptions {
   selected?: string
 }
 
-export const edgeKey = (e: FEdge) => `${e.from}\u0000${e.to}`
 
 function columnTitle(c: number, n: number): string {
   if (c === 0) return "来源"

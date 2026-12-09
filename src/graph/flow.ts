@@ -123,7 +123,42 @@ export function clientOrder(label: string): number {
   return 2 ** 32 + [...label].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 2 ** 20, 0)
 }
 
-const clientLabel = (s: ConnSample) => s.conn.metadata.sourceIP || s.conn.metadata.inboundName || "?"
+export const edgeKey = (e: { from: string; to: string }) => `${e.from}\u0000${e.to}`
+
+/** Everything upstream and downstream of a node: the paths its traffic takes. */
+export function connected(flow: Flow, id: string): { nodes: Set<string>; edges: Set<string> } {
+  const nodes = new Set<string>([id])
+  const edges = new Set<string>()
+  const walk = (dir: "from" | "to") => {
+    const queue = [id]
+    const seen = new Set(queue)
+    while (queue.length) {
+      const cur = queue.shift()!
+      for (const e of flow.edges) {
+        if (e[dir] !== cur) continue
+        const next = dir === "from" ? e.to : e.from
+        edges.add(edgeKey(e))
+        nodes.add(next)
+        if (!seen.has(next)) {
+          seen.add(next)
+          queue.push(next)
+        }
+      }
+    }
+  }
+  walk("from")
+  walk("to")
+  return { nodes, edges }
+}
+
+/** Whether a connection passes through the node with this id (`c:`/`g:`/`p:` + name). */
+export function connThrough(s: ConnSample, id: string): boolean {
+  const name = id.slice(2)
+  if (id.startsWith("c:")) return s.conn.metadata.type !== "Inner" && clientLabel(s) === name
+  return s.conn.chains.includes(name)
+}
+
+export const clientLabel = (s: ConnSample) => s.conn.metadata.sourceIP || s.conn.metadata.inboundName || "?"
 
 export function buildFlow(opts: BuildFlowOptions): Flow {
   const { samples, proxies, delays } = opts

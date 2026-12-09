@@ -1,8 +1,8 @@
 import { type OptimizedBuffer, RGBA, TextAttributes } from "@opentui/core"
 import { useRef } from "react"
 import type { Snapshot } from "../app/store"
-import { type Flow, FlowMemory, buildFlow } from "../graph/flow"
-import { type SankeyLayout, type SankeyOptions, hexOf, layoutSankey } from "../graph/sankey"
+import { type Flow, FlowMemory, buildFlow, connected } from "../graph/flow"
+import { type SankeyLayout, hexOf, layoutSankey } from "../graph/sankey"
 import { theme } from "./theme"
 
 const rgbaCache = new Map<string, RGBA>()
@@ -32,12 +32,13 @@ export function drawSankey(buf: OptimizedBuffer, layout: SankeyLayout, ox: numbe
 
 export interface FlowViewProps {
   snap: Snapshot
-  options?: SankeyOptions
+  /** Selected node id: its paths are highlighted, everything else dimmed. */
+  selected?: string | null
   /** Called with the latest flow / layout, e.g. for keyboard navigation. */
   onLayout?: (flow: Flow, layout: SankeyLayout) => void
 }
 
-export function FlowView({ snap, options, onLayout }: FlowViewProps) {
+export function FlowView({ snap, selected, onLayout }: FlowViewProps) {
   const memory = useRef(new FlowMemory())
   const flowCache = useRef<{ rev: number; flow: Flow } | null>(null)
   const layoutCache = useRef<{ key: string; layout: SankeyLayout } | null>(null)
@@ -67,8 +68,10 @@ export function FlowView({ snap, options, onLayout }: FlowViewProps) {
           }
         }
         const flow = flowCache.current.flow
-        const key = `${snap.rev}:${w}x${h}:${options?.selected ?? ""}`
+        const sel = selected && flow.nodes.has(selected) ? selected : undefined
+        const key = `${snap.rev}:${w}x${h}:${sel ?? ""}`
         if (layoutCache.current?.key !== key) {
+          const options = sel ? { selected: sel, highlight: connected(flow, sel) } : {}
           layoutCache.current = { key, layout: layoutSankey(flow, w, h, options) }
           onLayout?.(flow, layoutCache.current.layout)
         }
