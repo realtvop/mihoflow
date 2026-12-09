@@ -18,6 +18,8 @@ export interface Proxy {
   /** Per-test-URL history (mihomo ≥ 1.18). */
   extra?: Record<string, { alive: boolean; history: DelayHistory[] }>
   "provider-name"?: string
+  /** Outbound this proxy's own connection is dialed through (proxy chaining). */
+  "dialer-proxy"?: string
 }
 
 export interface ProxiesResponse {
