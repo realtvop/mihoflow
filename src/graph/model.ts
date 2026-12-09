@@ -78,7 +78,7 @@ export function ruleKey(rule: string, payload: string): string {
 }
 
 export function ruleLabel(rule: string, payload: string): { label: string; detail: string } {
-  if (!rule) return { label: "(链式代理)", detail: "dialer" }
+  if (!rule) return { label: "(链式代理)", detail: "" }
   const type = RULE_ABBR[rule] ?? rule.toUpperCase()
   if (rule === "Match" || !payload) return { label: type, detail: "" }
   return { label: payload, detail: type }
