@@ -10,6 +10,8 @@ export const theme = {
   rule: "#e0af68",
   group: "#7dcfff",
   proxy: "#9ece6a",
+  chain: "#e0af68",
+  flowProxy: "#41a6b5",
   direct: "#a9b1d6",
   up: "#f7768e",
   down: "#73daca",
@@ -19,6 +21,26 @@ export const theme = {
   /** Edge colors by heat level (index = level). */
   heat: ["#2f3440", "#4a5368", "#3d7a8c", "#41a6b5", "#9ece6a", "#e0af68", "#ff9e64", "#f7768e"],
 } as const
+
+/** Stable per-client colors. */
+export const clientPalette = [
+  "#7aa2f7",
+  "#bb9af7",
+  "#7dcfff",
+  "#9ece6a",
+  "#ff9e64",
+  "#f7768e",
+  "#e0af68",
+  "#73daca",
+  "#c0caf5",
+  "#2ac3de",
+] as const
+
+export function clientColor(label: string): string {
+  let h = 2166136261
+  for (let i = 0; i < label.length; i++) h = Math.imul(h ^ label.charCodeAt(i), 16777619)
+  return clientPalette[(h >>> 0) % clientPalette.length]!
+}
 
 export function delayColor(d: number | null | undefined): string {
   if (d === undefined) return theme.dim
