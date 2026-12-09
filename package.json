@@ -11,7 +11,8 @@
     "start": "bun src/index.tsx",
     "dev": "bun --watch src/index.tsx",
     "test": "bun test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "snapshot": "bun scripts/snapshot.tsx"
   },
   "devDependencies": {
     "@types/bun": "latest",
