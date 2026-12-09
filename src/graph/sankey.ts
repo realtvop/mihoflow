@@ -179,8 +179,52 @@ function columnWidths(cols: FNode[][], total: number) {
   return { xs, widths: want }
 }
 
-export function layoutSankey(flow: Flow, totalWidth: number, totalHeight: number, opts: SankeyOptions = {}): SankeyLayout {
-  const canvas = new SankeyCanvas(totalWidth, totalHeight)
+/** A band piece in cell / half-row units: x in cells (inclusive), y and t in half-rows. */
+export type Segment =
+  | { kind: "curve"; x0: number; y0: number; t0: number; x1: number; y1: number; t1: number }
+  | { kind: "line"; x0: number; x1: number; y: number; t: number }
+
+export interface Band {
+  edge: FEdge
+  color: string
+  alpha: number
+  /** Dialer links are drawn dashed. */
+  dotted: boolean
+  segments: Segment[]
+}
+
+export interface Bar {
+  x: number
+  /** Half-row units. */
+  y: number
+  h: number
+  color: string
+  alpha: number
+}
+
+/**
+ * Renderer-independent sankey geometry in terminal-cell units. The text renderer
+ * rasterizes it to half-block cells; the framebuffer renderer scales it to pixels, so
+ * both show exactly the same, stable layout.
+ */
+export interface SankeyGeometry {
+  width: number
+  height: number
+  xs: number[]
+  widths: number[]
+  titles: string[]
+  boxes: Map<string, Box>
+  columns: string[][]
+  /** In paint order (quiet first). */
+  bands: Band[]
+  bars: Bar[]
+  /** Nodes drawn dimmed because something else is selected. */
+  dimmed: Set<string>
+  /** Per column: how many nodes didn't fit. */
+  hidden: number[]
+}
+
+export function computeSankey(flow: Flow, totalWidth: number, totalHeight: number, opts: SankeyOptions = {}): SankeyGeometry {
   const boxes = new Map<string, Box>()
   const bodyH = totalHeight - HEADER_ROWS
   const ncols = flow.ncols
@@ -188,9 +232,25 @@ export function layoutSankey(flow: Flow, totalWidth: number, totalHeight: number
   for (const n of flow.nodes.values()) cols[n.col]?.push(n)
   for (const col of cols) col.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
   const columns = cols.map((c) => c.map((n) => n.id))
-  if (bodyH < 3 || !flow.nodes.size) return { canvas, boxes, columns }
+  const titles = cols.map((_, c) => columnTitle(c, ncols))
+  const geo: SankeyGeometry = {
+    width: totalWidth,
+    height: totalHeight,
+    xs: [],
+    widths: [],
+    titles,
+    boxes,
+    columns,
+    bands: [],
+    bars: [],
+    dimmed: new Set(),
+    hidden: cols.map(() => 0),
+  }
+  if (bodyH < 3 || !flow.nodes.size) return geo
 
   const { xs, widths } = columnWidths(cols, totalWidth)
+  geo.xs = xs
+  geo.widths = widths
 
   // --- Fixed slots: config / IP order, evenly spread, centered -----------------------
   for (let c = 0; c < ncols; c++) {
@@ -207,9 +267,7 @@ export function layoutSankey(flow: Flow, totalWidth: number, totalHeight: number
       boxes.set(n.id, { x: xs[c]!, y, w: widths[c]!, h: ROWS[n.kind], col: c })
       y += ROWS[n.kind] + gap
     }
-    if (fit < col.length) {
-      canvas.text({ x: xs[c]!, y: totalHeight - 1, text: `+${col.length - fit} 未显示`, fg: theme.dim })
-    }
+    geo.hidden[c] = col.length - fit
   }
 
   const hl = opts.highlight
@@ -287,31 +345,8 @@ export function layoutSankey(flow: Flow, totalWidth: number, totalHeight: number
   }
 
   // --- Bands ---------------------------------------------------------------------------
-  const ss = (t: number) => t * t * (3 - 2 * t)
   const leftBar = (c: number) => xs[c]! - 1
   const rightBar = (c: number) => xs[c]! + widths[c]!
-  /** Smooth ribbon from (x0,y0,t0) to (x1,y1,t1); each column also covers the step from the previous one so steep bands stay connected. */
-  const curve = (
-    x0: number,
-    y0: number,
-    t0: number,
-    x1: number,
-    y1: number,
-    t1: number,
-    draw: (x: number, from: number, to: number) => void,
-  ) => {
-    if (x1 < x0) return
-    let prev = y0
-    for (let x = x0; x <= x1; x++) {
-      const k = x1 === x0 ? 1 : ss((x - x0) / (x1 - x0))
-      const y = Math.round(y0 + (y1 - y0) * k)
-      const t = Math.max(1, Math.round(t0 + (t1 - t0) * k))
-      const lo = Math.min(y, prev + (y > prev ? 1 : 0))
-      const hi = Math.max(y + t, prev + (y < prev ? 0 : 1)) - 1
-      draw(x, Math.min(lo, y), Math.max(hi, y + t - 1))
-      prev = y
-    }
-  }
   const order = [...visible].sort((p, q) => rate(p) - rate(q) || p.conns - q.conns)
   for (const e of order) {
     const from = flow.nodes.get(e.from)!
@@ -319,53 +354,77 @@ export function layoutSankey(flow: Flow, totalWidth: number, totalHeight: number
     const bf = boxes.get(e.from)!
     const bt = boxes.get(e.to)!
     const p = port.get(e)!
-    const color = rgb(
-      from.kind === "client"
-        ? clientColor(from.name)
-        : e.dialer
-          ? theme.chain
-          : to.name === "DIRECT"
-            ? theme.direct
-            : theme.flowProxy,
-    )
+    const color =
+      from.kind === "client" ? clientColor(from.name) : e.dialer ? theme.chain : to.name === "DIRECT" ? theme.direct : theme.flowProxy
     let alpha = rate(e) > 0 ? 0.35 + 0.6 * activity(rate(e)) : e.conns > 0 ? 0.24 : 0.13
     if (hl && !hl.edges.has(edgeKey(e))) alpha *= 0.18
-    const draw = (x: number, from: number, to: number) => {
-      if (e.dialer && x % 2) return
-      for (let h = from; h <= to; h++) canvas.paint(x, h, color, alpha)
-    }
+    const segments: Segment[] = []
     const lane = lanes.get(e)
     let x = rightBar(bf.col) + 1
     let y = p.a
     let t = p.ta
     for (let c = bf.col + 1; c < bt.col; c++) {
       const ly = lane!.get(c)!
-      curve(x, y, t, leftBar(c) - 1, ly, p.tb, draw)
-      for (let xx = leftBar(c); xx <= rightBar(c); xx++) draw(xx, ly, ly + p.tb - 1)
+      segments.push({ kind: "curve", x0: x, y0: y, t0: t, x1: leftBar(c) - 1, y1: ly, t1: p.tb })
+      segments.push({ kind: "line", x0: leftBar(c), x1: rightBar(c), y: ly, t: p.tb })
       x = rightBar(c) + 1
       y = ly
       t = p.tb
     }
-    curve(x, y, t, leftBar(bt.col) - 1, p.b, p.tb, draw)
+    segments.push({ kind: "curve", x0: x, y0: y, t0: t, x1: leftBar(bt.col) - 1, y1: p.b, t1: p.tb })
+    geo.bands.push({ edge: e, color, alpha, dotted: e.dialer, segments })
   }
 
-  // --- Nodes ---------------------------------------------------------------------------
-  for (let c = 0; c < ncols; c++) {
-    canvas.text({ x: xs[c]!, y: 0, text: truncate(columnTitle(c, ncols), widths[c]!), fg: theme.dim, bold: true })
-  }
+  // --- Node edge bars --------------------------------------------------------------
   for (const [id, b] of boxes) {
     const n = flow.nodes.get(id)!
     const dim = hl ? !hl.nodes.has(id) : false
+    if (dim) geo.dimmed.add(id)
     const color = nodeColor(n)
-    const barColor = rgb(color)
-    const barAlpha = dim ? 0.12 : n.up + n.down > 0 ? 0.55 : 0.3
-    for (let h = 0; h < b.h * 2; h++) {
-      if (n.kind !== "client") canvas.paint(b.x - 1, b.y * 2 + h, barColor, barAlpha)
-      if (n.kind !== "exit") canvas.paint(b.x + b.w, b.y * 2 + h, barColor, barAlpha)
-    }
-    drawNode(canvas, n, b, dim, opts.selected === id)
+    const alpha = dim ? 0.12 : n.up + n.down > 0 ? 0.55 : 0.3
+    if (n.kind !== "client") geo.bars.push({ x: b.x - 1, y: b.y * 2, h: b.h * 2, color, alpha })
+    if (n.kind !== "exit") geo.bars.push({ x: b.x + b.w, y: b.y * 2, h: b.h * 2, color, alpha })
   }
-  return { canvas, boxes, columns }
+  return geo
+}
+
+/** Rasterize geometry into half-block terminal cells. */
+export function layoutSankey(flow: Flow, totalWidth: number, totalHeight: number, opts: SankeyOptions = {}): SankeyLayout {
+  const geo = computeSankey(flow, totalWidth, totalHeight, opts)
+  const canvas = new SankeyCanvas(totalWidth, totalHeight)
+  const ss = (t: number) => t * t * (3 - 2 * t)
+  for (const band of geo.bands) {
+    const color = rgb(band.color)
+    const draw = (x: number, from: number, to: number) => {
+      if (band.dotted && x % 2) return
+      for (let h = from; h <= to; h++) canvas.paint(x, h, color, band.alpha)
+    }
+    for (const s of band.segments) {
+      if (s.kind === "line") {
+        for (let x = s.x0; x <= s.x1; x++) draw(x, s.y, s.y + s.t - 1)
+        continue
+      }
+      if (s.x1 < s.x0) continue
+      // Each column also covers the step from the previous one so steep bands stay connected.
+      let prev = s.y0
+      for (let x = s.x0; x <= s.x1; x++) {
+        const k = s.x1 === s.x0 ? 1 : ss((x - s.x0) / (s.x1 - s.x0))
+        const y = Math.round(s.y0 + (s.y1 - s.y0) * k)
+        const t = Math.max(1, Math.round(s.t0 + (s.t1 - s.t0) * k))
+        const lo = Math.min(y, prev + (y > prev ? 1 : 0))
+        const hi = Math.max(y + t, prev + (y < prev ? 0 : 1)) - 1
+        draw(x, Math.min(lo, y), Math.max(hi, y + t - 1))
+        prev = y
+      }
+    }
+  }
+  for (const bar of geo.bars) for (let h = 0; h < bar.h; h++) canvas.paint(bar.x, bar.y + h, rgb(bar.color), bar.alpha)
+  for (let c = 0; c < geo.titles.length && c < geo.xs.length; c++) {
+    canvas.text({ x: geo.xs[c]!, y: 0, text: truncate(geo.titles[c]!, geo.widths[c]!), fg: theme.dim, bold: true })
+    if (geo.hidden[c]) canvas.text({ x: geo.xs[c]!, y: totalHeight - 1, text: `+${geo.hidden[c]} 未显示`, fg: theme.dim })
+  }
+  for (const [id, b] of geo.boxes) drawNode(canvas, flow.nodes.get(id)!, b, geo.dimmed.has(id), opts.selected === id)
+  return { canvas, boxes: geo.boxes, columns: geo.columns }
 }
 
 function drawNode(cv: SankeyCanvas, n: FNode, b: Box, dim: boolean, selected: boolean) {
