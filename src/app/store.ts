@@ -2,11 +2,13 @@ import { MihomoClient } from "../api/client"
 import type { Proxy, Traffic } from "../api/types"
 import type { Config } from "../config"
 import { type ConnSample, ConnectionTracker } from "../stats/connections"
+import { resolveFinal } from "../graph/model"
 import { DailyStats, type DayState, StateStore, type UpDown } from "../stats/daily"
 
 const HISTORY = 240
 const PROXIES_REFRESH_MS = 5000
 const SAVE_EVERY_MS = 10_000
+const DELAY_CONCURRENCY = 6
 
 export interface Snapshot {
   /** Bumped on every change; cheap cache key for consumers. */
@@ -26,6 +28,9 @@ export interface Snapshot {
   proxies: Record<string, Proxy>
   /** Delay test results by proxy name: ms, or null for a failed test. */
   delays: Map<string, number | null>
+  /** Delay test round in progress: done / total. */
+  testing: { done: number; total: number } | null
+  lastTestAt?: number
   lastUpdate?: number
 }
 
@@ -57,6 +62,7 @@ export class Store {
       samples: [],
       proxies: {},
       delays: new Map(),
+      testing: null,
     }
   }
 
@@ -88,6 +94,48 @@ export class Store {
     await Promise.all([this.pollConnections(), this.refreshProxies()])
     this.timers.push(setInterval(() => void this.pollConnections(), this.config.pollInterval))
     this.timers.push(setInterval(() => void this.refreshProxies(), PROXIES_REFRESH_MS))
+    void this.testDelays()
+    if (this.config.testInterval > 0) {
+      this.timers.push(setInterval(() => void this.testDelays(), this.config.testInterval * 1000))
+    }
+  }
+
+  /** Final nodes worth testing: current selections of all policy groups plus nodes carrying traffic. */
+  delayTargets(): string[] {
+    const { proxies, samples } = this.snap
+    const out = new Set<string>()
+    for (const p of Object.values(proxies)) {
+      if (p.all && p.name !== "GLOBAL") out.add(resolveFinal(p.name, proxies))
+    }
+    for (const s of samples) if (s.conn.chains[0]) out.add(s.conn.chains[0])
+    for (const n of out) {
+      const t = proxies[n]?.type
+      if (n.startsWith("REJECT") || t === "Reject" || t === "RejectDrop" || t === "Pass") out.delete(n)
+    }
+    return [...out].sort()
+  }
+
+  /** Run one URL-test round over `delayTargets()`; no-op if a round is already running. */
+  async testDelays() {
+    if (this.snap.testing || this.abort.signal.aborted) return
+    if (!Object.keys(this.snap.proxies).length) await this.refreshProxies()
+    const targets = this.delayTargets()
+    if (!targets.length) return
+    let done = 0
+    this.emit({ testing: { done, total: targets.length } })
+    const queue = [...targets]
+    const worker = async () => {
+      for (let name = queue.shift(); name !== undefined; name = queue.shift()) {
+        const d = await this.client.delay(name, this.config.testUrl, this.config.testTimeout)
+        if (this.abort.signal.aborted) return
+        const delays = new Map(this.snap.delays).set(name, d)
+        this.emit({ delays, testing: { done: ++done, total: targets.length } })
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(DELAY_CONCURRENCY, targets.length) }, worker))
+    this.emit({ testing: null, lastTestAt: Date.now() })
+    // URLTest groups may have switched after fresh results.
+    void this.refreshProxies()
   }
 
   async stop() {

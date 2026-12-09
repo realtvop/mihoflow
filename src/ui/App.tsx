@@ -30,6 +30,7 @@ export function App({ store, onQuit }: AppProps) {
     if (key.name === "q" || key.name === "escape" || (key.ctrl && key.name === "c")) onQuit()
     else if (key.name === "c") setShowClients((v) => !v)
     else if (key.name === "l") setShowConns((v) => !v)
+    else if (key.name === "t") void store.testDelays()
   })
 
   const connRows = Math.max(3, Math.min(10, Math.floor(height * 0.22)))
@@ -45,6 +46,16 @@ export function App({ store, onQuit }: AppProps) {
           <Key k="q" label="退出" />
           <Key k="c" label={showClients ? "隐藏来源" : "显示来源"} />
           <Key k="l" label={showConns ? "隐藏连接列表" : "显示连接列表"} />
+          <Key k="t" label="测延迟" />
+          {snap.testing ? (
+            <span fg={theme.warn}>
+              测速中 {snap.testing.done}/{snap.testing.total}
+            </span>
+          ) : snap.lastTestAt ? (
+            <span fg={theme.faint}>
+              上次测速 {new Date(snap.lastTestAt).toTimeString().slice(0, 8)} · {store.config.testUrl}
+            </span>
+          ) : null}
         </text>
       </box>
     </box>
