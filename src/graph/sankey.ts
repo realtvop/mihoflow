@@ -131,6 +131,8 @@ export interface SankeyOptions {
   /** When set, only these node / edge keys (`from\0to`) are drawn at full strength. */
   highlight?: { nodes: Set<string>; edges: Set<string> }
   selected?: string
+  /** Extra cells per column (pixel renderers put the delay beside the name). */
+  columnExtra?: number
 }
 
 
@@ -141,14 +143,14 @@ function columnTitle(c: number, n: number): string {
   return n > 4 ? `依赖 ${c - 1}` : "依赖"
 }
 
-function columnWidths(cols: FNode[][], total: number) {
+function columnWidths(cols: FNode[][], total: number, extra = 0) {
   const n = cols.length
   const want = cols.map((col, c) => {
     const kind = c === 0 ? "client" : c === n - 1 ? "exit" : "group"
     const [min, max] = kind === "client" ? [12, 18] : kind === "exit" ? [20, 34] : [12, 20]
     let w = min
-    for (const node of col) w = Math.max(w, width(node.name) + (kind === "exit" ? 7 : 1))
-    return Math.min(max, w)
+    for (const node of col) w = Math.max(w, width(node.name) + (kind === "exit" ? 7 : 1) + extra)
+    return Math.min(max + extra, w)
   })
   const mins = want.map((_, c) => (c === 0 ? 8 : c === n - 1 ? 14 : 9))
   // Each column also owns a 1-cell bar on each side.
@@ -248,7 +250,7 @@ export function computeSankey(flow: Flow, totalWidth: number, totalHeight: numbe
   }
   if (bodyH < 3 || !flow.nodes.size) return geo
 
-  const { xs, widths } = columnWidths(cols, totalWidth)
+  const { xs, widths } = columnWidths(cols, totalWidth, opts.columnExtra)
   geo.xs = xs
   geo.widths = widths
 

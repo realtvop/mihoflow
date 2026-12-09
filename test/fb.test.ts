@@ -21,3 +21,20 @@ test("parses raw key sequences", () => {
   expect(parseKeys("\x1b")).toEqual(["escape"])
   expect(parseKeys("\x03t")).toEqual(["ctrl-c", "t"])
 })
+
+test("--fb takes an optional device; --tui wins", async () => {
+  const { loadConfig } = await import("../src/config")
+  const base = ["-u", "h:1"]
+  const c = (a: string[], env: Record<string, string> = {}) => {
+    const r = loadConfig([...base, ...a], env)
+    if (r === "help") throw new Error("help")
+    return r
+  }
+  expect(c(["--fb"]).fb).toBe("/dev/fb0")
+  expect(c(["--fb", "/dev/fb1"]).fb).toBe("/dev/fb1")
+  expect(c(["--fb=/dev/fb2", "--poll", "500"]).fb).toBe("/dev/fb2")
+  expect(c([]).fb).toBeUndefined()
+  expect(c(["--fb", "--tui"]).fb).toBeUndefined()
+  expect(c(["--png", "x.png", "--size", "800x600"]).pngSize).toEqual({ width: 800, height: 600 })
+  expect(c(["--font", "a.ttf", "--font", "b.otf"]).fonts).toEqual(["a.ttf", "b.otf"])
+})

@@ -3,7 +3,7 @@ import type { SankeyLayout } from "../graph/sankey"
 export type Dir = "up" | "down" | "left" | "right"
 
 /** Move a node selection around the sankey columns. */
-export function navigate(layout: SankeyLayout, current: string | null, dir: Dir): string | null {
+export function navigate(layout: Pick<SankeyLayout, "boxes" | "columns">, current: string | null, dir: Dir): string | null {
   const cols = layout.columns.map((c) => c.filter((id) => layout.boxes.has(id)))
   const where = current ? cols.findIndex((c) => c.includes(current)) : -1
   if (where < 0) {

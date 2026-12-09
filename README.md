@@ -103,3 +103,18 @@ src/
   app/store   轮询/订阅/测速，向 UI 提供快照
   ui/         OpenTUI React 组件
 ```
+
+## 直接在屏幕上显示（帧缓冲模式）
+
+在只接了显示器、没有图形界面的 Linux 机器上，mihoflow 可以跳过终端，直接把界面画到帧缓冲 `/dev/fb0` 上：像素级锐利、平滑流带、真彩色，中文和 emoji 都能正常显示。
+
+```bash
+sudo apt install fonts-noto-cjk fonts-noto-color-emoji   # 只是字体包，不是图形界面
+bun start -- -u 192.168.50.10:9999            # 在本机控制台(TERM=linux)上会自动进入帧缓冲模式
+bun start -- -u 192.168.50.10:9999 --fb       # 显式指定；--fb /dev/fb1 可换设备，--tui 强制终端界面
+bun start -- -u 192.168.50.10:9999 --png out.png --size 1920x1080   # 渲染一帧 PNG 预览
+```
+
+- 运行用户需要在 `video` 组里（`sudo usermod -aG video $USER`）。
+- 按键与终端界面相同：方向键选中节点、Esc 取消、l 切换连接列表、t 测延迟、q 退出。
+- 用 Ctrl+Alt+Fn 切到别的控制台时会暂停绘制，切回来后自动恢复。
